@@ -23,7 +23,7 @@ from telethon.tl.types import MessageEntityCode, MessageEntityBold, MessageEntit
 from yajny_links import YajnyBrowser, SHORT_RE, urls_in_text, replace_urls, resolve_noon_url, clean_noon_url
 
 LOG = logging.getLogger('noon_forwarder')
-BUILD_VERSION = 'v32-DESCRIPTION-DISCOUNT-HINT-20261201'
+BUILD_VERSION = 'v29-TELEGRAM-RECONNECT-FRESH-ONLY-20261125'
 SOURCES = [x.strip().lstrip('@') for x in os.getenv('TELEGRAM_SOURCES', 'Hi_pro1,tawfiry').split(',') if x.strip()]
 DESTINATION = os.getenv('TELEGRAM_DESTINATION', 'NoonDealsEgy').strip().lstrip('@')
 POLL_SECONDS = max(10, int(os.getenv('POLL_SECONDS', '30')))
@@ -32,7 +32,8 @@ CHECK_RECENT = max(30, int(os.getenv('CHECK_RECENT', '100')))
 DATA_DIR = Path(os.getenv('DATA_DIR', '/data' if os.getenv('RAILWAY_ENVIRONMENT') else './data'))
 DB_PATH = DATA_DIR / 'noon_mirror.sqlite3'
 CODES = ['HZ26', 'HZ27', 'HZ28', 'HZ29', 'HZ30']
-COUPON_TEXT = 'لا تنسى تستخدم اكوادنا لخصم اضافي 👇👇'
+COUPON_TEXT = ('👑ماتنساش وانت بتطلب تستخدم واحد من اكوادنا عشان تستفيد بأكبر خصم ممكن ، '
+               'دوس على الكوبون هيتاخد كوبى بشكل تلقائى 🛍')
 FOOTER_TEXT = '✔️ اضغط على الكود هيتنسخ بشكل تلقائي'
 AMAZON_FOOTER_SEPARATOR = '————————————-'
 AMAZON_FOOTER_PREFIX = '📱 قناتنا لعروض أمازون ('
@@ -156,49 +157,34 @@ def scrub_legacy_post(text, keep_footer=False):
         if (COUPON_CUE.search(line) or SOURCE_COUPON_INSTRUCTION.search(line)
                 or OWN_COUPON_HEADER.match(stripped) or OWN_FOOTER_HEADER.match(stripped)
                 or GULF_HEADER.match(stripped) or NOON_COUPON_HEADER.match(stripped)):
-            # A coupon mention can occur at the END of a genuine product title.
-            # Never remove the entire title just because it lacks a price/model.
-            # Example: "خصومات بلايز النصر غير خصم أكوادنا" -> "خصومات بلايز النصر".
-            source_instruction_at_start = bool(re.match(
-                r'^\s*[⚡👑🔥🎁✅✔️🛍️\s]*(?:ماتنساش|متنساش|استخدم|استعمل|'
-                r'اضغط|دوس|كوبونات|أكواد|اكواد|كود\s+الخصم|الكود\s)',
-                line, re.I))
-            safe_line = line
-            # A genuine product description can end with a coupon condition.
-            # Remove that trailing condition, never the product/model/price.
-            # Example: "شاحن 65 وات من Lisen موديل **2E7104** بسعر 356 جنيه بعد الكوبون"
-            #          -> "شاحن 65 وات من Lisen موديل **2E7104** بسعر 356 جنيه"
-            safe_line = re.sub(
-                r'\s+(?:بعد\s+(?:الكوبون|الكود|تطبيق\s+(?:الكوبون|الكود))'
-                r'|باستخدام\s+(?:الكوبون|الكود))\s*[.،!]*\s*$',
-                '', safe_line, flags=re.I)
-            # Remove an attached coupon teaser, without touching product words.
-            safe_line = re.sub(
-                r'\s*(?:،?\s*)?(?:غير\s+)?خصم\s+(?:ا?كوادنا|أكوادنا|'
-                r'ا?كواد\s+الخصم|الكود)\s*[!.،]*$',
-                '', safe_line, flags=re.I)
-            # Remove only the actual competitor code and its introduction.
-            safe_line = re.sub(
-                r'(?:بكود|بالكود|كود\s+الخصم\s*[:：]?|كود\s*[:：])'
-                r'\s*[A-Za-z0-9_-]{3,24}', '', safe_line, flags=re.I)
-            # Trim an appended standalone instruction (not the product title).
-            safe_line = re.split(
-                r'(?<!\w)(?:ماتنساش|متنساش|استخدم\s+كود|استعمل\s+كود|'
-                r'اضغط\s+على\s+الكود)',
-                safe_line, maxsplit=1, flags=re.I)[0].strip()
-            # Preserve meaningful product prose regardless of price/model; a
-            # bare "خصم" or leftover coupon header is not a description.
-            remainder_is_product = bool(
-                len(re.sub(r'\s+', '', safe_line)) >= 8
-                and re.search(r'[\u0600-\u06FF]', safe_line)
-                and not COUPON_CUE.search(safe_line)
-                and not SOURCE_COUPON_INSTRUCTION.search(safe_line)
-                and not source_instruction_at_start
-            )
-            if remainder_is_product:
-                result.append(safe_line)
-                in_coupon, in_promo = False, False
-                continue
+            # A real offer description may say "379 جنيه بعد الكوبون".
+            # Preserve the product model, price and title; never preserve an
+            # explicit standalone source coupon instruction or coupon roster.
+            looks_like_offer = bool(re.search(r'\d+[\s]*(?:جنيه|جنيها|ريال|EGP|SAR|موديل)', line, re.I) or
+                                    re.search(r'(?:موديل|سعر|بسعر|ب\s*\d+)', line, re.I))
+            explicit_instruction = bool(SOURCE_COUPON_INSTRUCTION.search(line) or
+                                        re.search(r'(?:استخدم|استعمل|ماتنساش|متنساش|اكوادنا|أكوادنا|\b(?:code|coupon)\b\s*[:：])',line,re.I))
+            if looks_like_offer and not re.match(
+                    r'^\s*(?:👑|⚡|🔥|🎁)?\s*(?:ماتنساش|متنساش|استخدم|استعمل|اضغط|دوس|كوبونات|أكواد|اكواد)',
+                    line, re.I):
+                # Preserve product name, model, specs and price even if a
+                # channel wrote a coupon teaser at the END of the title.
+                safe_line = re.sub(
+                    r'\s*(?:،?\s*)?(?:غير\s+)?خصم\s+(?:ا?كوادنا|أكوادنا|ا?كواد\s+الخصم|الكود)\s*[!.،]*$',
+                    '', line, flags=re.I)
+                # Strip an actual attached competitor code but NOT the offer.
+                safe_line = re.sub(
+                    r'(?:بكود|بالكود|كود\s+الخصم\s*[:：]?|كود\s*[:：])\s*[A-Za-z0-9_-]{3,24}',
+                    '', safe_line, flags=re.I)
+                # Other explicit instructions appended to a product title
+                # must not survive unchanged.
+                safe_line = re.split(
+                    r'(?<!\w)(?:ماتنساش|متنساش|استخدم\s+كود|استعمل\s+كود|اضغط\s+على\s+الكود)',
+                    safe_line, maxsplit=1, flags=re.I)[0]
+                if safe_line.strip():
+                    result.append(safe_line.strip())
+                    in_coupon, in_promo = False, False
+                    continue
             result.extend(_merchant_urls_on_line(line))
             in_coupon, in_promo = True, False
             continue
@@ -233,17 +219,6 @@ def remove_source_promos(text, has_noon):
     return output
 
 
-def add_discount_hint_after_description(text):
-    """Place our coupon hint directly after the first nonempty description line."""
-    lines = text.split('\n')
-    for i, line in enumerate(lines):
-        if line.strip() and not re.match(r'^\s*(?:https?://|لينك\s+العرض|رابط\s+العرض)', line, re.I):
-            lines.insert(i + 1, COUPON_TEXT)
-            return '\n'.join(lines)
-    # No description: avoid inventing one; keep the coupon hint before the links.
-    return COUPON_TEXT + ('\n' + text if text else '')
-
-
 def format_post(text, mapping, has_noon):
     """Keep the original offer prose, change URLs, add our Noon coupon (if relevant)."""
     cleaned = remove_source_promos(text, has_noon)
@@ -255,8 +230,7 @@ def format_post(text, mapping, has_noon):
             if AMAZON_SHORT.fullmatch(url):
                 raise ValueError('Competitor Amazon shortlink still in composed post')
     if has_noon:
-        cleaned = add_discount_hint_after_description(cleaned)
-        cleaned += '\n\n' + '\n'.join(CODES) + '\n\n' + FOOTER_TEXT
+        cleaned += '\n\n' + COUPON_TEXT + '\n\n' + '\n'.join(CODES) + '\n\n' + FOOTER_TEXT
     cleaned += '\n' + AMAZON_FOOTER_SEPARATOR + '\n\n' + AMAZON_FOOTER
     return cleaned
 
@@ -1010,8 +984,7 @@ def repair_target_text(text):
     if not cleaned:
         raise ValueError('Cleanup would empty the post')
     if is_noon:
-        cleaned = add_discount_hint_after_description(cleaned)
-        cleaned += '\n\n' + '\n'.join(CODES) + '\n\n' + FOOTER_TEXT
+        cleaned += '\n\n' + COUPON_TEXT + '\n\n' + '\n'.join(CODES) + '\n\n' + FOOTER_TEXT
     cleaned += '\n' + AMAZON_FOOTER_SEPARATOR + '\n\n' + AMAZON_FOOTER
     if SOURCE_CODE_LIST.search(scrub_legacy_post(cleaned)):
         raise ValueError('Competitor coupon list survived cleanup')
