@@ -23,7 +23,7 @@ from telethon.tl.types import MessageEntityCode, MessageEntityBold, MessageEntit
 from yajny_links import YajnyBrowser, SHORT_RE, urls_in_text, replace_urls, resolve_noon_url, clean_noon_url
 
 LOG = logging.getLogger('noon_forwarder')
-BUILD_VERSION = 'v31-PRESERVE-PRICE-AND-MODEL-20261201'
+BUILD_VERSION = 'v32-DESCRIPTION-DISCOUNT-HINT-20261201'
 SOURCES = [x.strip().lstrip('@') for x in os.getenv('TELEGRAM_SOURCES', 'Hi_pro1,tawfiry').split(',') if x.strip()]
 DESTINATION = os.getenv('TELEGRAM_DESTINATION', 'NoonDealsEgy').strip().lstrip('@')
 POLL_SECONDS = max(10, int(os.getenv('POLL_SECONDS', '30')))
@@ -32,8 +32,7 @@ CHECK_RECENT = max(30, int(os.getenv('CHECK_RECENT', '100')))
 DATA_DIR = Path(os.getenv('DATA_DIR', '/data' if os.getenv('RAILWAY_ENVIRONMENT') else './data'))
 DB_PATH = DATA_DIR / 'noon_mirror.sqlite3'
 CODES = ['HZ26', 'HZ27', 'HZ28', 'HZ29', 'HZ30']
-COUPON_TEXT = ('👑ماتنساش وانت بتطلب تستخدم واحد من اكوادنا عشان تستفيد بأكبر خصم ممكن ، '
-               'دوس على الكوبون هيتاخد كوبى بشكل تلقائى 🛍')
+COUPON_TEXT = 'لا تنسى تستخدم اكوادنا لخصم اضافي 👇👇'
 FOOTER_TEXT = '✔️ اضغط على الكود هيتنسخ بشكل تلقائي'
 AMAZON_FOOTER_SEPARATOR = '————————————-'
 AMAZON_FOOTER_PREFIX = '📱 قناتنا لعروض أمازون ('
@@ -234,6 +233,17 @@ def remove_source_promos(text, has_noon):
     return output
 
 
+def add_discount_hint_after_description(text):
+    """Place our coupon hint directly after the first nonempty description line."""
+    lines = text.split('\n')
+    for i, line in enumerate(lines):
+        if line.strip() and not re.match(r'^\s*(?:https?://|لينك\s+العرض|رابط\s+العرض)', line, re.I):
+            lines.insert(i + 1, COUPON_TEXT)
+            return '\n'.join(lines)
+    # No description: avoid inventing one; keep the coupon hint before the links.
+    return COUPON_TEXT + ('\n' + text if text else '')
+
+
 def format_post(text, mapping, has_noon):
     """Keep the original offer prose, change URLs, add our Noon coupon (if relevant)."""
     cleaned = remove_source_promos(text, has_noon)
@@ -245,7 +255,8 @@ def format_post(text, mapping, has_noon):
             if AMAZON_SHORT.fullmatch(url):
                 raise ValueError('Competitor Amazon shortlink still in composed post')
     if has_noon:
-        cleaned += '\n\n' + COUPON_TEXT + '\n\n' + '\n'.join(CODES) + '\n\n' + FOOTER_TEXT
+        cleaned = add_discount_hint_after_description(cleaned)
+        cleaned += '\n\n' + '\n'.join(CODES) + '\n\n' + FOOTER_TEXT
     cleaned += '\n' + AMAZON_FOOTER_SEPARATOR + '\n\n' + AMAZON_FOOTER
     return cleaned
 
@@ -999,7 +1010,8 @@ def repair_target_text(text):
     if not cleaned:
         raise ValueError('Cleanup would empty the post')
     if is_noon:
-        cleaned += '\n\n' + COUPON_TEXT + '\n\n' + '\n'.join(CODES) + '\n\n' + FOOTER_TEXT
+        cleaned = add_discount_hint_after_description(cleaned)
+        cleaned += '\n\n' + '\n'.join(CODES) + '\n\n' + FOOTER_TEXT
     cleaned += '\n' + AMAZON_FOOTER_SEPARATOR + '\n\n' + AMAZON_FOOTER
     if SOURCE_CODE_LIST.search(scrub_legacy_post(cleaned)):
         raise ValueError('Competitor coupon list survived cleanup')
