@@ -23,7 +23,7 @@ from telethon.tl.types import MessageEntityCode, MessageEntityBold, MessageEntit
 from yajny_links import YajnyBrowser, SHORT_RE, urls_in_text, replace_urls, resolve_noon_url, clean_noon_url
 
 LOG = logging.getLogger('noon_forwarder')
-BUILD_VERSION = 'v29-TELEGRAM-RECONNECT-FRESH-ONLY-20261125'
+BUILD_VERSION = 'v30-PRESERVE-SOURCE-TITLE-20261201'
 SOURCES = [x.strip().lstrip('@') for x in os.getenv('TELEGRAM_SOURCES', 'Hi_pro1,tawfiry').split(',') if x.strip()]
 DESTINATION = os.getenv('TELEGRAM_DESTINATION', 'NoonDealsEgy').strip().lstrip('@')
 POLL_SECONDS = max(10, int(os.getenv('POLL_SECONDS', '30')))
@@ -157,34 +157,41 @@ def scrub_legacy_post(text, keep_footer=False):
         if (COUPON_CUE.search(line) or SOURCE_COUPON_INSTRUCTION.search(line)
                 or OWN_COUPON_HEADER.match(stripped) or OWN_FOOTER_HEADER.match(stripped)
                 or GULF_HEADER.match(stripped) or NOON_COUPON_HEADER.match(stripped)):
-            # A real offer description may say "379 جنيه بعد الكوبون".
-            # Preserve the product model, price and title; never preserve an
-            # explicit standalone source coupon instruction or coupon roster.
-            looks_like_offer = bool(re.search(r'\d+[\s]*(?:جنيه|جنيها|ريال|EGP|SAR|موديل)', line, re.I) or
-                                    re.search(r'(?:موديل|سعر|بسعر|ب\s*\d+)', line, re.I))
-            explicit_instruction = bool(SOURCE_COUPON_INSTRUCTION.search(line) or
-                                        re.search(r'(?:استخدم|استعمل|ماتنساش|متنساش|اكوادنا|أكوادنا|\b(?:code|coupon)\b\s*[:：])',line,re.I))
-            if looks_like_offer and not re.match(
-                    r'^\s*(?:👑|⚡|🔥|🎁)?\s*(?:ماتنساش|متنساش|استخدم|استعمل|اضغط|دوس|كوبونات|أكواد|اكواد)',
-                    line, re.I):
-                # Preserve product name, model, specs and price even if a
-                # channel wrote a coupon teaser at the END of the title.
-                safe_line = re.sub(
-                    r'\s*(?:،?\s*)?(?:غير\s+)?خصم\s+(?:ا?كوادنا|أكوادنا|ا?كواد\s+الخصم|الكود)\s*[!.،]*$',
-                    '', line, flags=re.I)
-                # Strip an actual attached competitor code but NOT the offer.
-                safe_line = re.sub(
-                    r'(?:بكود|بالكود|كود\s+الخصم\s*[:：]?|كود\s*[:：])\s*[A-Za-z0-9_-]{3,24}',
-                    '', safe_line, flags=re.I)
-                # Other explicit instructions appended to a product title
-                # must not survive unchanged.
-                safe_line = re.split(
-                    r'(?<!\w)(?:ماتنساش|متنساش|استخدم\s+كود|استعمل\s+كود|اضغط\s+على\s+الكود)',
-                    safe_line, maxsplit=1, flags=re.I)[0]
-                if safe_line.strip():
-                    result.append(safe_line.strip())
-                    in_coupon, in_promo = False, False
-                    continue
+            # A coupon mention can occur at the END of a genuine product title.
+            # Never remove the entire title just because it lacks a price/model.
+            # Example: "خصومات بلايز النصر غير خصم أكوادنا" -> "خصومات بلايز النصر".
+            source_instruction_at_start = bool(re.match(
+                r'^\s*[⚡👑🔥🎁✅✔️🛍️\s]*(?:ماتنساش|متنساش|استخدم|استعمل|'
+                r'اضغط|دوس|كوبونات|أكواد|اكواد|كود\s+الخصم|الكود\s)',
+                line, re.I))
+            safe_line = line
+            # Remove an attached coupon teaser, without touching product words.
+            safe_line = re.sub(
+                r'\s*(?:،?\s*)?(?:غير\s+)?خصم\s+(?:ا?كوادنا|أكوادنا|'
+                r'ا?كواد\s+الخصم|الكود)\s*[!.،]*$',
+                '', safe_line, flags=re.I)
+            # Remove only the actual competitor code and its introduction.
+            safe_line = re.sub(
+                r'(?:بكود|بالكود|كود\s+الخصم\s*[:：]?|كود\s*[:：])'
+                r'\s*[A-Za-z0-9_-]{3,24}', '', safe_line, flags=re.I)
+            # Trim an appended standalone instruction (not the product title).
+            safe_line = re.split(
+                r'(?<!\w)(?:ماتنساش|متنساش|استخدم\s+كود|استعمل\s+كود|'
+                r'اضغط\s+على\s+الكود)',
+                safe_line, maxsplit=1, flags=re.I)[0].strip()
+            # Preserve meaningful product prose regardless of price/model; a
+            # bare "خصم" or leftover coupon header is not a description.
+            remainder_is_product = bool(
+                len(re.sub(r'\s+', '', safe_line)) >= 8
+                and re.search(r'[\u0600-\u06FF]', safe_line)
+                and not COUPON_CUE.search(safe_line)
+                and not SOURCE_COUPON_INSTRUCTION.search(safe_line)
+                and not source_instruction_at_start
+            )
+            if remainder_is_product:
+                result.append(safe_line)
+                in_coupon, in_promo = False, False
+                continue
             result.extend(_merchant_urls_on_line(line))
             in_coupon, in_promo = True, False
             continue
