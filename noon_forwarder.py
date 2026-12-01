@@ -23,7 +23,7 @@ from telethon.tl.types import MessageEntityCode, MessageEntityBold, MessageEntit
 from yajny_links import YajnyBrowser, SHORT_RE, urls_in_text, replace_urls, resolve_noon_url, clean_noon_url
 
 LOG = logging.getLogger('noon_forwarder')
-BUILD_VERSION = 'v30-PRESERVE-SOURCE-TITLE-20261201'
+BUILD_VERSION = 'v31-PRESERVE-PRICE-AND-MODEL-20261201'
 SOURCES = [x.strip().lstrip('@') for x in os.getenv('TELEGRAM_SOURCES', 'Hi_pro1,tawfiry').split(',') if x.strip()]
 DESTINATION = os.getenv('TELEGRAM_DESTINATION', 'NoonDealsEgy').strip().lstrip('@')
 POLL_SECONDS = max(10, int(os.getenv('POLL_SECONDS', '30')))
@@ -165,6 +165,14 @@ def scrub_legacy_post(text, keep_footer=False):
                 r'اضغط|دوس|كوبونات|أكواد|اكواد|كود\s+الخصم|الكود\s)',
                 line, re.I))
             safe_line = line
+            # A genuine product description can end with a coupon condition.
+            # Remove that trailing condition, never the product/model/price.
+            # Example: "شاحن 65 وات من Lisen موديل **2E7104** بسعر 356 جنيه بعد الكوبون"
+            #          -> "شاحن 65 وات من Lisen موديل **2E7104** بسعر 356 جنيه"
+            safe_line = re.sub(
+                r'\s+(?:بعد\s+(?:الكوبون|الكود|تطبيق\s+(?:الكوبون|الكود))'
+                r'|باستخدام\s+(?:الكوبون|الكود))\s*[.،!]*\s*$',
+                '', safe_line, flags=re.I)
             # Remove an attached coupon teaser, without touching product words.
             safe_line = re.sub(
                 r'\s*(?:،?\s*)?(?:غير\s+)?خصم\s+(?:ا?كوادنا|أكوادنا|'
